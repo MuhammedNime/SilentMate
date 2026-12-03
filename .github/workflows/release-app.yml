@@ -14,6 +14,9 @@ on:
 permissions:
   contents: write
 
+env:
+  CI: true
+
 jobs:
   build-and-release:
     name: Build SilentMate Android APK & Web App
@@ -27,10 +30,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install Dependencies
-        run: npm install
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: TypeScript Check
         run: npm run lint
@@ -47,6 +54,9 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept Android SDK Licenses
+        run: yes | sdkmanager --licenses || true
+
       - name: Initialize & Sync Capacitor Android
         run: |
           if [ ! -d "android" ]; then
@@ -54,20 +64,28 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Apply SilentMate Launcher Icon
+      - name: Apply SilentMate Launcher Icon & Theme
         run: |
+          mkdir -p android/app/src/main/res/values
+          cat << 'EOF' > android/app/src/main/res/values/ic_launcher_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#0B0D11</color>
+          </resources>
+          EOF
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             mkdir -p "android/app/src/main/res/$dir"
             cp public/pwa-512x512.png "android/app/src/main/res/$dir/ic_launcher.png"
             cp public/pwa-512x512.png "android/app/src/main/res/$dir/ic_launcher_round.png"
             cp public/pwa-512x512.png "android/app/src/main/res/$dir/ic_launcher_foreground.png"
           done
+          cp public/pwa-512x512.png android/app/src/main/res/drawable/splash.png || true
 
       - name: Build Android APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Prepare Release Artifacts
         run: |
@@ -85,13 +103,13 @@ jobs:
         id: tag_step
         run: |
           if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           else
             INPUT_VER="${{ github.event.inputs.release_version }}"
             if [ -n "$INPUT_VER" ]; then
-              echo "tag=${INPUT_VER}-${{ github.run_number }}" >> $GITHUB_OUTPUT
+              echo "tag=${INPUT_VER}-run.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
             else
-              echo "tag=v1.0.${{ github.run_number }}" >> $GITHUB_OUTPUT
+              echo "tag=v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
             fi
           fi
 
